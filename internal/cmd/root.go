@@ -46,9 +46,11 @@ func Execute() {
 	}
 }
 
-// init registers the persistent --output and --watch flags on the root command.
+// init registers the persistent --output, --watch and --nochart flags on the root command.
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&OutputFlag, "output", "o", "table", "Output format (ascii, table, json, influx)")
 	rootCmd.PersistentFlags().DurationVarP(&WatchFlag, "watch", "w", 0,
 		"Re-read sensors every interval (e.g. 5s); the table view refreshes in place (default 2s, 0 turns it off), other outputs re-print")
+	rootCmd.PersistentFlags().BoolVarP(&output.NoChart, "nochart", "n", false,
+		"Start the table view with the history chart hidden (c shows it)")
 }

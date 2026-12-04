@@ -71,10 +71,14 @@ const (
 	fanHot  = 0.85
 )
 
-// section is one titled table: a sensor category and its rendered rows.
+// section is one titled table: a sensor category and its rendered rows. vals
+// and units hold each row's reading, parsed before colorize adds ANSI codes,
+// for the scrollable view's history; vals is NaN for a text value.
 type section struct {
 	title string
 	rows  [][]string
+	vals  []float64
+	units []string
 }
 
 // TableOutput renders sensors as tables. The coloured mode (-o table) opens a
@@ -117,10 +121,18 @@ func one(name string, get func() map[string]any) func() []section {
 	return func() []section { return appendSection(nil, name, get()) }
 }
 
-func (to TableOutput) Battery()     { to.show(one("Battery", GetBattery)) }
-func (to TableOutput) Current()     { to.show(one("Current", GetCurrent)) }
-func (to TableOutput) Fans()        { to.show(one("Fans", GetFans)) }
-func (to TableOutput) Hardware()    { to.show(one("Hardware", GetHardware)) }
+func (to TableOutput) Battery() { to.show(one("Battery", GetBattery)) }
+func (to TableOutput) Current() { to.show(one("Current", GetCurrent)) }
+func (to TableOutput) Fans()    { to.show(one("Fans", GetFans)) }
+
+// Hardware prints once, as with --watch 0: the model and CPU never change, so a
+// refreshing view would only make the user quit it. (hw calls Hardware
+// directly, not through Run, so its interval is otherwise the default.)
+func (to TableOutput) Hardware() {
+	to.every = NoRefresh
+	to.show(one("Hardware", GetHardware))
+}
+
 func (to TableOutput) Power()       { to.show(one("Power", GetPower)) }
 func (to TableOutput) Temperature() { to.show(one("Temperature", GetTemperature)) }
 func (to TableOutput) Voltage()     { to.show(one("Voltage", GetVoltage)) }
@@ -131,10 +143,19 @@ func (to TableOutput) Voltage()     { to.show(one("Voltage", GetVoltage)) }
 // renderer supports per-cell alignment.
 func appendSection(secs []section, name string, smcdata map[string]any) []section {
 	rows := make([][]string, 0, len(smcdata))
+	vals := make([]float64, 0, len(smcdata))
+	units := make([]string, 0, len(smcdata))
 
 	for _, k := range sortedKeys(smcdata) {
 		if v, ok := smcdata[k].(map[string]any); ok {
 			rows = append(rows, []string{k, fmt.Sprint(v["key"]), fmt.Sprint(v["value"]), fmt.Sprint(v["type"])})
+
+			f, unit, ok := reading(fmt.Sprint(v["value"]))
+			if !ok {
+				f = math.NaN()
+			}
+
+			vals, units = append(vals, f), append(units, unit)
 		}
 	}
 
@@ -153,7 +174,7 @@ func appendSection(secs []section, name string, smcdata map[string]any) []sectio
 		}
 	}
 
-	return append(secs, section{title: name, rows: rows})
+	return append(secs, section{title: name, rows: rows, vals: vals, units: units})
 }
 
 // isNumeric reports whether v reads as a number ("45.5 °C", "-1.2 A", "20",
@@ -269,6 +290,10 @@ func (to TableOutput) interactive() bool {
 // is not given.
 const tuiRefresh = 2 * time.Second
 
+// NoChart starts the scrollable view with the chart below the rows hidden
+// (--nochart); "c" still shows it.
+var NoChart bool
+
 // NoRefresh is the interval for an explicit --watch 0: the scrollable view
 // stays static instead of falling back to tuiRefresh.
 const NoRefresh time.Duration = -1
@@ -303,11 +328,17 @@ func (to TableOutput) show(build func() []section) {
 
 	f, _ := to.writer.(*os.File)
 
-	_, h, err := term.GetSize(f.Fd())
-	if to.every <= 0 && (err != nil || lipgloss.Height(static) < h) {
-		_, _ = lipgloss.Fprint(to.writer, static)
+	// An explicit --watch 0 asks for one reading: print it, unless it is too
+	// tall for the terminal, where the view (without refresh) lets it scroll.
+	// Otherwise the view opens even for a short listing, since its history,
+	// Trend column and chart need it running.
+	if to.every == NoRefresh {
+		_, h, err := term.GetSize(f.Fd())
+		if err != nil || lipgloss.Height(static) < h {
+			_, _ = lipgloss.Fprint(to.writer, static)
 
-		return
+			return
+		}
 	}
 
 	every := to.every
@@ -315,7 +346,10 @@ func (to TableOutput) show(build func() []section) {
 		every = tuiRefresh
 	}
 
-	_, err = tea.NewProgram(newTUIModel(secs, load, every), tea.WithOutput(f)).Run()
+	m := newTUIModel(secs, load, every)
+	m.noChart = NoChart
+
+	_, err := tea.NewProgram(m, tea.WithOutput(f)).Run()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "interactive table: %v\n", err)
 
