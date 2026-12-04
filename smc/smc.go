@@ -236,9 +236,9 @@ func getFans(c uint) map[string]any {
 	return fans
 }
 
-// Fan mode keys: F%dMd on M1-M4, lowercase F%dmd on M5 Max. Ftst ("force
+// Fan mode keys: F%dMd on M1-M4, lowercase F%dmd on M5 Max and M6. Ftst ("force
 // test") is the switch fan-control tools set on some M1-M4 Macs to take fans
-// from thermalmonitord; it is absent elsewhere (M1 Ultra, M5 Max).
+// from thermalmonitord; it is absent elsewhere (M1 Ultra, M5 Max, M6).
 const (
 	fanModeKey      = "F%dMd"
 	fanModeKeyLower = "F%dmd"
